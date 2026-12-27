@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import tempfile
@@ -59,11 +60,14 @@ class PolicyTests(unittest.TestCase):
                 self.assertCountEqual([*scan.PROFILE_RULES["laravel"], selected, "p/extra"],
                                       scan.selected_semgrep_configs(self.root, "laravel"))
 
-    def trivy(self, **inputs):
+    def trivy(self, vulnerabilities=None, **inputs):
+        if vulnerabilities is None:
+            vulnerabilities = [{"Severity": "LOW"}]
+
         def fake_command(command, root, environment, report=None, *, timeout=900):
             scan.save_json(Path(command[command.index("--output") + 1]), {
                 "SchemaVersion": 2, "ArtifactName": ".", "ArtifactType": "filesystem",
-                "Results": [{"Target": "app.lock", "Vulnerabilities": [{"Severity": "LOW"}]}],
+                "Results": [{"Target": "app.lock", "Vulnerabilities": vulnerabilities}],
             })
             return 0, ""
 
@@ -113,6 +117,63 @@ class PolicyTests(unittest.TestCase):
         payload = {"Results": [{"Vulnerabilities": [{"Severity": "HIGH"}], "Secrets": [{"Severity": "LOW"}]}]}
         with patch.dict(os.environ, SCAN_TRIVY_FAIL_SEVERITIES="CRITICAL"):
             self.assertEqual((2, 0), scan.counts("trivy", payload))
+
+    def test_trivy_fixable_gate_preserves_unpatched_findings_in_upload(self):
+        findings = [
+            {"VulnerabilityID": "unpatched", "Severity": "HIGH"},
+            {"VulnerabilityID": "patchable", "Severity": "CRITICAL", "FixedVersion": "2.0"},
+            {"VulnerabilityID": "below-threshold", "Severity": "MEDIUM", "FixedVersion": "1.1"},
+        ]
+        for selected, blocking in ((findings[:1], 0), (findings, 1)):
+            with self.subTest(blocking=blocking):
+                command, state = self.trivy(selected, SCAN_TRIVY_FAIL_ONLY_FIXABLE="true",
+                                            SCAN_TRIVY_IGNORE_UNFIXED="false")
+                self.assertIn("--ignore-unfixed=false", command)
+                self.assertEqual(len(selected), state["findings"])
+                self.assertEqual(blocking, state["findings_in_fail_severities"])
+                summary = {"tools": {"trivy": state}}
+                scan.save_json(self.reports / "summary.json", summary)
+                body, _ = scan.multipart(summary, self.reports, "")
+                report = (self.reports / "trivy.json").read_bytes()
+                self.assertEqual(selected, json.loads(report)["Results"][0]["Vulnerabilities"])
+                self.assertIn(report, body)
+                self.assertEqual(not blocking, scan.gate_result(summary, {"status": "completed"}, True))
+
+    def test_fixable_gate_needs_a_version_and_a_blocking_severity(self):
+        for severity in ("UNKNOWN", "LOW", "MEDIUM", "HIGH", "CRITICAL"):
+            for version in (None, "", "  ", "1.2.3", "1.2.3, 2.0.1"):
+                with self.subTest(severity=severity, fixed_version=version):
+                    payload = {"Results": [{"Vulnerabilities": [{"Severity": severity, "FixedVersion": version}]}]}
+                    severe = severity in ("HIGH", "CRITICAL")
+                    self.assertEqual((1, int(severe)), scan.counts("trivy", payload))
+                    with patch.dict(os.environ, SCAN_TRIVY_FAIL_ONLY_FIXABLE="true"):
+                        eligible = severe and bool((version or "").strip())
+                        self.assertEqual((1, int(eligible)), scan.counts("trivy", payload))
+
+    def test_fixable_gate_leaves_other_trivy_categories_and_custom_severities_intact(self):
+        payload = {"Results": [{
+            "Vulnerabilities": [{"Severity": "MEDIUM"}, {"Severity": "MEDIUM", "FixedVersion": "2"}],
+            "Secrets": [{"Severity": "CRITICAL"}],
+            "Misconfigurations": [{"Severity": "HIGH"}],
+            "Licenses": [{"Severity": "LOW"}],
+        }]}
+        with patch.dict(os.environ, SCAN_TRIVY_FAIL_ONLY_FIXABLE="true"):
+            self.assertEqual((5, 2), scan.counts("trivy", payload))
+            os.environ["SCAN_TRIVY_FAIL_SEVERITIES"] = "MEDIUM"
+            self.assertEqual((5, 1), scan.counts("trivy", payload))
+
+    def test_fixable_gate_keeps_scan_scope_separate_from_report_filters(self):
+        (self.root / "trivy.yaml").write_text("vulnerability:\n  ignore-unfixed: true\n")
+        base_cmd, base = self.trivy(SCAN_TRIVY_IGNORE_UNFIXED="auto")
+        self.assertFalse(any(arg.startswith("--ignore-unfixed") for arg in base_cmd))
+        full_cmd, full = self.trivy(SCAN_TRIVY_IGNORE_UNFIXED="false")
+        self.assertIn("--ignore-unfixed=false", full_cmd)
+        self.assertNotEqual(base["scope_hash"], full["scope_hash"])
+        policy_cmd, policy = self.trivy(SCAN_TRIVY_IGNORE_UNFIXED="false", SCAN_TRIVY_FAIL_ONLY_FIXABLE="true")
+        self.assertEqual(full_cmd, policy_cmd)
+        self.assertEqual(full["scope_hash"], policy["scope_hash"])
+        with self.assertRaises(ValueError):
+            self.trivy(SCAN_TRIVY_FAIL_ONLY_FIXABLE="treu")
 
     def test_trivy_only_publishes_valid_reports_without_secret_material(self):
         def fake_command(command, root, environment, report=None, *, timeout=900):

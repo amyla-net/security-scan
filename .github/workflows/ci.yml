@@ -55,7 +55,8 @@ jobs:
           semgrep-config: .semgrep.yml
           gitleaks-config: .gitleaks.toml
           trivy-scan-secrets: ${{ matrix.fixture == 'laravel' && 'true' || 'false' }}
-          trivy-ignore-unfixed: ${{ matrix.fixture == 'laravel' && 'true' || 'false' }}
+          trivy-ignore-unfixed: ${{ matrix.fixture == 'laravel' && 'false' || 'auto' }}
+          trivy-fail-only-fixable: ${{ matrix.fixture == 'laravel' && 'true' || 'false' }}
           trivy-scan-severities: ${{ matrix.fixture == 'laravel' && 'LOW,MEDIUM,HIGH,CRITICAL' || '' }}
       - name: Verify reports and scan-only outcome
         env:

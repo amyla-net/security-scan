@@ -91,14 +91,17 @@ inputs:
     description: Enable secret scanning in addition to vulnerabilities and misconfigurations.
     default: 'false'
   trivy-ignore-unfixed:
-    description: Omit vulnerabilities without a fix from the report.
-    default: 'false'
+    description: 'Filter the report before upload. Use true to omit unfixed vulnerabilities, false to include them, or auto to follow Trivy configuration.'
+    default: 'auto'
   trivy-scan-severities:
     description: Comma/newline-separated severities to report. Empty uses Trivy defaults.
     default: ''
   trivy-fail-severities:
     description: Comma/newline-separated severities that count towards the Trivy gate.
     default: 'HIGH,CRITICAL'
+  trivy-fail-only-fixable:
+    description: Require a non-empty FixedVersion for vulnerabilities to block CI. Other finding types keep their severity policy.
+    default: 'false'
   trivy-skip-dirs:
     description: Comma/newline-separated directories replacing profile defaults before extra exclusions.
     default: ''
@@ -147,6 +150,7 @@ runs:
         SCAN_TRIVY_IGNORE_UNFIXED: ${{ inputs.trivy-ignore-unfixed }}
         SCAN_TRIVY_SCAN_SEVERITIES: ${{ inputs.trivy-scan-severities }}
         SCAN_TRIVY_FAIL_SEVERITIES: ${{ inputs.trivy-fail-severities }}
+        SCAN_TRIVY_FAIL_ONLY_FIXABLE: ${{ inputs.trivy-fail-only-fixable }}
         SCAN_TRIVY_SKIP_DIRS: ${{ inputs.trivy-skip-dirs }}
         SCAN_TRIVY_TIMEOUT: ${{ inputs.trivy-timeout }}
         SCAN_TRIVY_EXTRA_SKIP_DIRS: ${{ inputs.trivy-extra-skip-dirs }}
