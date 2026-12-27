@@ -366,8 +366,8 @@ class ScannerTests(unittest.TestCase):
 
     def trivy_state(self):
         runner = scan.Scanner(self.root, self.reports, "general")
-        def fake_command(command, root, environment, report=None):
-            scan.save_json(self.reports / "trivy.json", {"SchemaVersion": 2, "ArtifactName": ".", "ArtifactType": "filesystem", "Results": []})
+        def fake_command(command, root, environment, report=None, *, timeout=900):
+            scan.save_json(Path(command[command.index("--output") + 1]), {"SchemaVersion": 2, "ArtifactName": ".", "ArtifactType": "filesystem", "Results": []})
             return 0, ""
         with patch.object(runner, "executable", return_value="trivy"), patch.object(scan, "install", return_value=sys.executable), patch.object(scan, "run_command", side_effect=fake_command):
             return runner.raw_scan("trivy")

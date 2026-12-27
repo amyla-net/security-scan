@@ -34,6 +34,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Prepare a synthetic Trivy secret finding
+        if: matrix.fixture == 'laravel'
+        working-directory: tests/fixtures/laravel
+        run: |
+          cat > trivy-secret.yaml <<'YAML'
+          rules:
+            - id: fixture-redaction
+              category: general
+              title: Synthetic redaction test
+              severity: HIGH
+              regex: 'AMYLA_CI_REDACTION_MARKER'
+          YAML
+          printf '%s\n' 'example = "AMYLA_CI_REDACTION_MARKER"' > synthetic.py
       - name: Scan own fixture without ingest credentials
         id: scan
         uses: ./ # zizmor: ignore[self-repository] Actionlint 1.7.12 cannot parse GitHub's newer $/ syntax yet.
@@ -41,8 +54,12 @@ jobs:
           working-directory: tests/fixtures/${{ matrix.fixture }}
           semgrep-config: .semgrep.yml
           gitleaks-config: .gitleaks.toml
+          trivy-scan-secrets: ${{ matrix.fixture == 'laravel' && 'true' || 'false' }}
+          trivy-ignore-unfixed: ${{ matrix.fixture == 'laravel' && 'true' || 'false' }}
+          trivy-scan-severities: ${{ matrix.fixture == 'laravel' && 'LOW,MEDIUM,HIGH,CRITICAL' || '' }}
       - name: Verify reports and scan-only outcome
         env:
+          FIXTURE: ${{ matrix.fixture }}
           REPORTS_PATH: ${{ steps.scan.outputs.reports-path }}
           UPLOAD_STATUS: ${{ steps.scan.outputs.upload-status }}
         run: |
@@ -56,4 +73,13 @@ jobs:
               assert summary['tools'][name]['status'] == 'completed', name
               assert len(summary['tools'][name]['scope_hash']) == 64, name
               assert (reports / f'{name}.json').is_file(), name
+          if os.environ['FIXTURE'] == 'laravel':
+              report = (reports / 'trivy.json').read_text()
+              findings = [item for result in json.loads(report)['Results']
+                          if result['Target'].endswith('synthetic.py')
+                          for item in result.get('Secrets', [])]
+              assert any(item['RuleID'] == 'fixture-redaction' for item in findings)
+              assert summary['tools']['trivy']['findings_in_fail_severities'] >= 1
+              assert all('Match' not in item and 'Code' not in item for item in findings)
+              assert 'AMYLA_CI_REDACTION_MARKER' not in report
           PY
