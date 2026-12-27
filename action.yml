@@ -52,10 +52,10 @@ inputs:
     description: 'Run Trivy: auto, true, false.'
     default: auto
   run-composer-audit:
-    description: 'Run Composer audit: auto detects root composer.lock, or true/false.'
+    description: 'Run Composer audit: auto enables explicit audit paths or a root composer.lock, or true/false.'
     default: auto
   run-npm-audit:
-    description: 'Run npm audit: auto detects root package-lock.json/npm-shrinkwrap.json, or true/false.'
+    description: 'Run npm audit: auto enables explicit audit paths or a root package-lock.json/npm-shrinkwrap.json, or true/false.'
     default: auto
   run-phpstan:
     description: 'Run the project-installed vendor/bin/phpstan: auto/false disables, true enables.'

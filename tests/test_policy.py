@@ -172,6 +172,26 @@ class PolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.trivy(SCAN_TRIVY_SCAN_SECRETS="true")
 
+    def test_explicit_empty_secret_config_ignores_default_rules_file(self):
+        (self.root / "trivy.yaml").write_text('secret:\n  config: ""\n')
+        _, baseline = self.trivy(SCAN_TRIVY_SCAN_SECRETS="true")
+        outside = self.root.parent / "outside.yaml"
+        outside.write_text("rules: []")
+        (self.root / "trivy-secret.yaml").symlink_to(outside)
+        _, after = self.trivy(SCAN_TRIVY_SCAN_SECRETS="true")
+        self.assertEqual(baseline["scope_hash"], after["scope_hash"])
+
+    def test_explicit_paths_enable_auto_audits_without_root_lockfiles(self):
+        for name in ("composer_audit", "npm_audit"):
+            key = "SCAN_RUN_" + name.upper()
+            paths = "SCAN_" + name.upper() + "_PATHS"
+            with self.subTest(scanner=name), patch.dict(os.environ, {key: "auto"}):
+                self.assertFalse(scan.enabled(self.root, name))
+                os.environ[paths] = "apps/one\napps/two"
+                self.assertTrue(scan.enabled(self.root, name))
+                os.environ[key] = "false"
+                self.assertFalse(scan.enabled(self.root, name))
+
     def test_action_sends_only_policy_flags_to_gate(self):
         action = yaml.safe_load((Path(__file__).resolve().parents[1] / "action.yml").read_text())
         scan_step, upload, gate = action["runs"]["steps"]

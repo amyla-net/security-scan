@@ -272,11 +272,11 @@ print(json.dumps([config.get('ignorefile'), secret_config]))
             explicit_ignore = True
     if ignorefile and (explicit_ignore or (root / ignorefile).exists() or (root / ignorefile).is_symlink()):
         files.append(str(safe_path(root, ignorefile)))
-    if scan_secrets:
+    if scan_secrets and secret_config != "":
         if secret_config is not None and not isinstance(secret_config, str):
             raise ValueError("Trivy secret.config must be a local path.")
-        rules = secret_config or "trivy-secret.yaml"
-        if secret_config or (root / rules).exists() or (root / rules).is_symlink():
+        rules = "trivy-secret.yaml" if secret_config is None else secret_config
+        if secret_config is not None or (root / rules).exists() or (root / rules).is_symlink():
             files.append(str(safe_path(root, rules)))
     return files
 
