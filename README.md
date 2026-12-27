@@ -64,7 +64,7 @@ jobs:
 
       - name: Scan and report
         id: security
-        uses: amyla-net/security-scan@73baefa96b12bef90ca5e793c077d66df71728b6 # Validated main commit
+        uses: amyla-net/security-scan@6c0152251086d0f5e73ccbcd957c36a2e42f29bb
         with:
           token: ${{ secrets.AMYLA_SCANNER_TOKEN }}
           profile: auto
@@ -79,12 +79,12 @@ For **scan-only mode**, skip creating the Amyla token and replace the action's `
 
 ## Full-config-example
 
-Replace the action step above with this example to see **all 21 inputs**. It assumes a Laravel/Node monorepo with the listed configuration files and audit directories; adapt those paths to your repository. Each audit directory needs its supported lockfile. This example also enables PHPStan, so install project dependencies, including PHPStan, before the action. Empty optional values select automatic discovery or defaults.
+Replace the action step above with this example to see **all inputs**. It assumes a Laravel/Node monorepo with the listed configuration files and audit directories; adapt those paths to your repository. Each audit directory needs its supported lockfile. This example also enables PHPStan, so install project dependencies, including PHPStan, before the action. Empty optional values select automatic discovery or defaults.
 
 ```yaml
 - name: Scan and report
   id: security
-  uses: amyla-net/security-scan@73baefa96b12bef90ca5e793c077d66df71728b6 # Validated main commit
+  uses: amyla-net/security-scan@6c0152251086d0f5e73ccbcd957c36a2e42f29bb
   with:
     token: ${{ secrets.AMYLA_SCANNER_TOKEN }} # Empty: scan only
     ingest-url: https://services.amyla.net/api/scanner/ingests/github-actions
@@ -93,6 +93,14 @@ Replace the action step above with this example to see **all 21 inputs**. It ass
     working-directory: '.' # Relative to the checkout; default: .
     profile: laravel # auto (default), laravel, kirby, php, general
     fail-on-findings: 'true' # Default: false; Trivy blocks on HIGH/CRITICAL only
+
+    # Set each gate to true, false or auto (inherit fail-on-findings).
+    gitleaks-fail-on-findings: 'true'
+    semgrep-fail-on-findings: 'auto'
+    phpstan-fail-on-errors: 'auto'
+    composer-audit-fail-on-findings: 'auto'
+    npm-audit-fail-on-findings: 'auto'
+    trivy-fail-on-findings: 'auto'
 
     # Each scanner accepts true (on), false (off), or auto.
     run-gitleaks: 'auto' # Default: on
@@ -105,7 +113,8 @@ Replace the action step above with this example to see **all 21 inputs**. It ass
     gitleaks-config: .github/gitleaks.toml # Default: automatic discovery
     gitleaks-mode: directory # Default; git requires checkout fetch-depth: 0
 
-    semgrep-config: .github/semgrep.yml # Replaces profile rules; default: auto
+    semgrep-config: .github/semgrep.yml
+    semgrep-include-profile: 'true' # Keep profile rules too (default false)
     semgrep-extra-configs: | # Adds rules; default: empty
       p/php
       p/javascript
@@ -121,6 +130,12 @@ Replace the action step above with this example to see **all 21 inputs**. It ass
       apps/frontend
 
     phpstan-config: phpstan.neon # Default: project config discovery
+    trivy-scan-secrets: 'true' # Default false
+    trivy-ignore-unfixed: 'true' # Default false
+    trivy-scan-severities: LOW,MEDIUM,HIGH,CRITICAL # Default empty
+    trivy-fail-severities: HIGH,CRITICAL
+    trivy-timeout: 10m
+    trivy-skip-dirs: '' # Empty keeps profile defaults
     trivy-extra-skip-dirs: | # Adds directory exclusion patterns; default: empty
       tests/generated
       public/build
@@ -130,13 +145,15 @@ Replace the action step above with this example to see **all 21 inputs**. It ass
 
 - **Paths and lists:** Configuration files and audit directories must exist and stay inside `working-directory`, including symlinks. Lists accept commas or newlines. The action does not overwrite project configuration or `.env`.
 - **Gitleaks:** Auto discovery checks `.github/.gitleaks.toml`, then `.gitleaks.toml`, then built-in rules. Custom configs replace built-in rules unless `[extend]` sets `useDefault = true`. `.gitleaksignore` is respected; reports redact secrets. Git mode requires a full checkout (`fetch-depth: 0`) and scans repository-wide history, even with a nested `working-directory`.
-- **Semgrep:** Auto discovery checks `.semgrep.yml`, then `.semgrep.yaml`, then profile rules. Local files/directories and `p/...` registry rules are supported. Selected configs replace profile rules; extra configs add rules. `.semgrepignore` and Git ignore files, including local includes, affect coverage.
+- **Semgrep:** Auto discovery checks `.semgrep.yml`, then `.semgrep.yaml`, then profile rules. Local files/directories and `p/...` registry rules are supported. Selected configs replace profile rules by default. Set `semgrep-include-profile` to `'true'` to combine them. Extra configs are appended once. `.semgrepignore` and Git ignore files, including local includes, affect coverage.
+- **Trivy coverage** — Use `trivy-scan-severities` to restrict the report and `trivy-fail-severities` to choose which reported findings can block CI. Both lists accept `UNKNOWN`, `LOW`, `MEDIUM`, `HIGH` and `CRITICAL`. An explicit `trivy-skip-dirs` replaces profile exclusions before extra exclusions are applied. Timeouts accept a positive integer followed by `s`, `m` or `h`.
+- **Trivy secrets** — When enabled, the action tracks `trivy-secret.yaml` or the local rules file selected by `secret.config` in `trivy.yaml`. The action removes `Match` and `Code` from secret findings before making reports available. Treat reports as sensitive.
 - **Trivy and PHPStan:** Trivy reads `trivy.yaml` and its configured local `ignorefile`, or `.trivyignore` by default; an empty `ignorefile` disables ignores. PHPStan supports static NEON configs, includes, and baselines; dynamic PHP/parameter-based includes fail explicitly.
 - **Monorepos:** Keep all audit paths in one action invocation per repository/run attempt. Each selected directory needs `composer.lock`, `package-lock.json`, or `npm-shrinkwrap.json` as appropriate. Matrix invocations are not combined into one Amyla batch.
 
 ## Results and outputs
 
-Scanners run independently, and available reports are uploaded before the final gate. Findings block only with `fail-on-findings: 'true'`; technical scanner errors and upload failures always fail the job. Uploads require HTTPS, reject redirects, and retry transient connection failures, HTTP 429, and selected 5xx responses.
+Scanners run independently, and available reports are uploaded before the final gate. The global `fail-on-findings` setting defaults to `'false'`. Per-scanner gates can override it in either direction. Technical scanner errors and upload failures always fail the job. Uploads require HTTPS, reject redirects, and retry transient connection failures, HTTP 429, and selected 5xx responses.
 
 Each completed scanner supplies a scope hash covering its directory, configuration, ignores, and audit settings. Dependency declarations and lockfile contents do not change this hash. Failed scans and changed scopes preserve earlier findings. npm coverage includes ancestor `.npmrc` and workspace settings up to the checkout root; external config symlinks and workspaces are rejected.
 
@@ -159,7 +176,7 @@ The extra check requires all five statuses to be `completed`, the upload status 
 ```yaml
 - name: Scan without uploading
   id: security
-  uses: amyla-net/security-scan@73baefa96b12bef90ca5e793c077d66df71728b6 # Validated main commit
+  uses: amyla-net/security-scan@6c0152251086d0f5e73ccbcd957c36a2e42f29bb
   with:
     token: ''
     profile: laravel
