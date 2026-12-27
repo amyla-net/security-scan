@@ -64,7 +64,7 @@ jobs:
 
       - name: Scan and report
         id: security
-        uses: amyla-net/security-scan@6c0152251086d0f5e73ccbcd957c36a2e42f29bb
+        uses: amyla-net/security-scan@e4f312f80bb8e7c30434c403224632c202ba78a8
         with:
           token: ${{ secrets.AMYLA_SCANNER_TOKEN }}
           profile: auto
@@ -84,7 +84,7 @@ Replace the action step above with this example to see **all inputs**. It assume
 ```yaml
 - name: Scan and report
   id: security
-  uses: amyla-net/security-scan@6c0152251086d0f5e73ccbcd957c36a2e42f29bb
+  uses: amyla-net/security-scan@e4f312f80bb8e7c30434c403224632c202ba78a8
   with:
     token: ${{ secrets.AMYLA_SCANNER_TOKEN }} # Empty: scan only
     ingest-url: https://services.amyla.net/api/scanner/ingests/github-actions
@@ -147,7 +147,7 @@ Replace the action step above with this example to see **all inputs**. It assume
 - **Gitleaks:** Auto discovery checks `.github/.gitleaks.toml`, then `.gitleaks.toml`, then built-in rules. Custom configs replace built-in rules unless `[extend]` sets `useDefault = true`. `.gitleaksignore` is respected; reports redact secrets. Git mode requires a full checkout (`fetch-depth: 0`) and scans repository-wide history, even with a nested `working-directory`.
 - **Semgrep:** Auto discovery checks `.semgrep.yml`, then `.semgrep.yaml`, then profile rules. Local files/directories and `p/...` registry rules are supported. Selected configs replace profile rules by default. Set `semgrep-include-profile` to `'true'` to combine them. Extra configs are appended once. `.semgrepignore` and Git ignore files, including local includes, affect coverage.
 - **Trivy coverage** — Use `trivy-scan-severities` to restrict the report and `trivy-fail-severities` to choose which reported findings can block CI. Both lists accept `UNKNOWN`, `LOW`, `MEDIUM`, `HIGH` and `CRITICAL`. An explicit `trivy-skip-dirs` replaces profile exclusions before extra exclusions are applied. Timeouts accept a positive integer followed by `s`, `m` or `h`.
-- **Trivy secrets** — When enabled, the action tracks `trivy-secret.yaml` or the local rules file selected by `secret.config` in `trivy.yaml`. The action removes `Match` and `Code` from secret findings before making reports available. Treat reports as sensitive.
+- **Trivy secrets** — When enabled, the action tracks `trivy-secret.yaml` or the local rules file selected by `secret.config` in `trivy.yaml`. An explicit `secret.config: ""` disables the local rules file. The action removes `Match` and `Code` from secret findings before making reports available. Treat reports as sensitive.
 - **Trivy and PHPStan:** Trivy reads `trivy.yaml` and its configured local `ignorefile`, or `.trivyignore` by default; an empty `ignorefile` disables ignores. PHPStan supports static NEON configs, includes, and baselines; dynamic PHP/parameter-based includes fail explicitly.
 - **Monorepos:** Keep all audit paths in one action invocation per repository/run attempt. Each selected directory needs `composer.lock`, `package-lock.json`, or `npm-shrinkwrap.json` as appropriate. Matrix invocations are not combined into one Amyla batch.
 
@@ -176,7 +176,7 @@ The extra check requires all five statuses to be `completed`, the upload status 
 ```yaml
 - name: Scan without uploading
   id: security
-  uses: amyla-net/security-scan@6c0152251086d0f5e73ccbcd957c36a2e42f29bb
+  uses: amyla-net/security-scan@e4f312f80bb8e7c30434c403224632c202ba78a8
   with:
     token: ''
     profile: laravel
