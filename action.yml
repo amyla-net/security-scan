@@ -22,8 +22,26 @@ inputs:
     description: 'Scanner defaults: auto, laravel, kirby, php, or general.'
     default: auto
   fail-on-findings:
-    description: Fail after all scans and uploads when findings exist (Trivy HIGH/CRITICAL only).
+    description: Fail after all scans and uploads on findings by default (Trivy HIGH/CRITICAL unless configured).
     default: 'false'
+  gitleaks-fail-on-findings:
+    description: Block on Gitleaks findings. The default auto inherits fail-on-findings.
+    default: 'auto'
+  semgrep-fail-on-findings:
+    description: Block on Semgrep findings. The default auto inherits fail-on-findings.
+    default: 'auto'
+  trivy-fail-on-findings:
+    description: Block on Trivy findings. The default auto inherits fail-on-findings.
+    default: 'auto'
+  composer-audit-fail-on-findings:
+    description: Block on Composer audit findings. The default auto inherits fail-on-findings.
+    default: 'auto'
+  npm-audit-fail-on-findings:
+    description: Block on npm audit findings. The default auto inherits fail-on-findings.
+    default: 'auto'
+  phpstan-fail-on-errors:
+    description: Block on PHPStan errors. The default auto inherits fail-on-findings.
+    default: 'auto'
   run-gitleaks:
     description: 'Run Gitleaks: auto, true, false.'
     default: auto
@@ -66,6 +84,27 @@ inputs:
   phpstan-config:
     description: Optional local PHPStan configuration path; otherwise PHPStan discovers the project configuration.
     default: ''
+  semgrep-include-profile:
+    description: Include profile rules alongside auto-discovered or explicit configurations.
+    default: 'false'
+  trivy-scan-secrets:
+    description: Enable secret scanning in addition to vulnerabilities and misconfigurations.
+    default: 'false'
+  trivy-ignore-unfixed:
+    description: Omit vulnerabilities without a fix from the report.
+    default: 'false'
+  trivy-scan-severities:
+    description: Comma/newline-separated severities to report. Empty uses Trivy defaults.
+    default: ''
+  trivy-fail-severities:
+    description: Comma/newline-separated severities that count towards the Trivy gate.
+    default: 'HIGH,CRITICAL'
+  trivy-skip-dirs:
+    description: Comma/newline-separated directories replacing profile defaults before extra exclusions.
+    default: ''
+  trivy-timeout:
+    description: Trivy timeout as a positive number of seconds, minutes or hours.
+    default: '10m'
   trivy-extra-skip-dirs:
     description: Comma/newline-separated directory patterns added to profile defaults.
     default: ''
@@ -103,6 +142,13 @@ runs:
         SCAN_COMPOSER_AUDIT_PATHS: ${{ inputs.composer-audit-paths }}
         SCAN_NPM_AUDIT_PATHS: ${{ inputs.npm-audit-paths }}
         SCAN_PHPSTAN_CONFIG: ${{ inputs.phpstan-config }}
+        SCAN_SEMGREP_INCLUDE_PROFILE: ${{ inputs.semgrep-include-profile }}
+        SCAN_TRIVY_SCAN_SECRETS: ${{ inputs.trivy-scan-secrets }}
+        SCAN_TRIVY_IGNORE_UNFIXED: ${{ inputs.trivy-ignore-unfixed }}
+        SCAN_TRIVY_SCAN_SEVERITIES: ${{ inputs.trivy-scan-severities }}
+        SCAN_TRIVY_FAIL_SEVERITIES: ${{ inputs.trivy-fail-severities }}
+        SCAN_TRIVY_SKIP_DIRS: ${{ inputs.trivy-skip-dirs }}
+        SCAN_TRIVY_TIMEOUT: ${{ inputs.trivy-timeout }}
         SCAN_TRIVY_EXTRA_SKIP_DIRS: ${{ inputs.trivy-extra-skip-dirs }}
       run: python3 "$ACTION_PATH/scripts/security_scan.py" scan
     - name: Upload available reports
@@ -122,5 +168,11 @@ runs:
       env:
         ACTION_PATH: ${{ github.action_path }}
         SCAN_REPORTS_PATH: ${{ steps.scan.outputs.reports-path }}
+        SCAN_GITLEAKS_FAIL_ON_FINDINGS: ${{ inputs.gitleaks-fail-on-findings }}
+        SCAN_SEMGREP_FAIL_ON_FINDINGS: ${{ inputs.semgrep-fail-on-findings }}
+        SCAN_TRIVY_FAIL_ON_FINDINGS: ${{ inputs.trivy-fail-on-findings }}
+        SCAN_COMPOSER_AUDIT_FAIL_ON_FINDINGS: ${{ inputs.composer-audit-fail-on-findings }}
+        SCAN_NPM_AUDIT_FAIL_ON_FINDINGS: ${{ inputs.npm-audit-fail-on-findings }}
+        SCAN_PHPSTAN_FAIL_ON_ERRORS: ${{ inputs.phpstan-fail-on-errors }}
         SCAN_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
       run: python3 "$ACTION_PATH/scripts/security_scan.py" gate

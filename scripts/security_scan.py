@@ -228,13 +228,15 @@ def phpstan_config_files(root: Path, config: Path) -> list[str]:
 def trivy_config_files(root: Path, tools: Path, environment: dict[str, str]) -> list[str]:
     files = []
     ignorefile = ".trivyignore"
+    secret_config = None
+    scan_secrets = flag(input_value("trivy-scan-secrets"), False)
     explicit_ignore = False
     if (root / "trivy.yaml").exists() or (root / "trivy.yaml").is_symlink():
         config = safe_path(root, "trivy.yaml")
         files.append(str(config))
         python = install("pyyaml", tools, environment)
         # Use a safe YAML loader in an isolated interpreter so repository modules
-        # cannot shadow the parser. Emit only the setting we need, never the config.
+        # cannot shadow the parser. Emit only the paths we need, never the config.
         parser = """import json, re, sys, yaml
 from pathlib import Path
 class TrivyLoader(yaml.SafeLoader):
@@ -253,11 +255,16 @@ if config is None:
     config = {}
 if not isinstance(config, dict):
     raise ValueError('Expected a YAML mapping.')
-print(json.dumps({str(key).lower(): value for key, value in config.items()}.get('ignorefile')))
+config = {str(key).lower(): value for key, value in config.items()}
+secret_config = None
+if sys.argv[2] == 'True':
+    secret = config.get('secret') or {}
+    secret_config = {str(key).lower(): value for key, value in secret.items()}.get('config')
+print(json.dumps([config.get('ignorefile'), secret_config]))
 """
-        parsed = subprocess.run([python, "-I", "-c", parser, str(config)], env=environment,
+        parsed = subprocess.run([python, "-I", "-c", parser, str(config), str(scan_secrets)], env=environment,
                                 capture_output=True, text=True, check=True, timeout=30)
-        value = json.loads(parsed.stdout)
+        value, secret_config = json.loads(parsed.stdout)
         if value is not None:
             if not isinstance(value, str):
                 raise ValueError("Trivy ignorefile must be a local file path or an empty string.")
@@ -265,6 +272,12 @@ print(json.dumps({str(key).lower(): value for key, value in config.items()}.get(
             explicit_ignore = True
     if ignorefile and (explicit_ignore or (root / ignorefile).exists() or (root / ignorefile).is_symlink()):
         files.append(str(safe_path(root, ignorefile)))
+    if scan_secrets:
+        if secret_config is not None and not isinstance(secret_config, str):
+            raise ValueError("Trivy secret.config must be a local path.")
+        rules = secret_config or "trivy-secret.yaml"
+        if secret_config or (root / rules).exists() or (root / rules).is_symlink():
+            files.append(str(safe_path(root, rules)))
     return files
 
 
@@ -323,6 +336,8 @@ def selected_semgrep_configs(root: Path, profile: str) -> list[str]:
     else:
         local = next((path for path in (".semgrep.yml", ".semgrep.yaml") if (root / path).exists()), None)
         selected = [local] if local else PROFILE_RULES[profile]
+    if flag(input_value("semgrep-include-profile"), False):
+        selected = PROFILE_RULES[profile] + selected
     return list(dict.fromkeys(semgrep_config(root, value) for value in selected + split_items(input_value("semgrep-extra-configs"))))
 
 
@@ -397,8 +412,9 @@ def output(name: str, value: str) -> None:
             stream.write(f"{name}={value}\n")
 
 
-def run_command(command: list[str], root: Path, environment: dict[str, str], report: Path | None = None) -> tuple[int, str]:
-    completed = subprocess.run(command, cwd=root, env=environment, capture_output=True, timeout=900)
+def run_command(command: list[str], root: Path, environment: dict[str, str], report: Path | None = None,
+                *, timeout: int = 900) -> tuple[int, str]:
+    completed = subprocess.run(command, cwd=root, env=environment, capture_output=True, timeout=timeout)
     if report is not None:
         report.write_bytes(completed.stdout)
         report.chmod(0o600)
@@ -463,6 +479,15 @@ def valid_report(scanner: str, payload: object, code: int, stderr: str = "") -> 
     return False
 
 
+def trivy_severities(name: str, default: str = "") -> list[str]:
+    values = split_items(input_value(name).upper() or default)
+    if not set(values) <= {"UNKNOWN", "LOW", "MEDIUM", "HIGH", "CRITICAL"}:
+        raise ValueError(f"Unknown severity in {name}.")
+    if default and not values:
+        raise ValueError(f"Empty severity list in {name}.")
+    return values
+
+
 def counts(scanner: str, payload: dict | list) -> tuple[int, int]:
     if scanner == "gitleaks":
         return len(payload), len(payload)
@@ -477,12 +502,14 @@ def counts(scanner: str, payload: dict | list) -> tuple[int, int]:
     if scanner == "npm_audit":
         count = payload["metadata"]["vulnerabilities"]["total"]
         return count, count
+    fail_severities = trivy_severities("trivy-fail-severities", "HIGH,CRITICAL")
     total = gate = 0
     for result in payload.get("Results", []):
         for key in ("Vulnerabilities", "Misconfigurations", "Secrets", "Licenses"):
             for finding in result.get(key) or []:
                 total += 1
-                gate += str(finding.get("Severity", "")).upper() in {"HIGH", "CRITICAL"}
+                severity = finding.get("Severity") or finding.get("severity") or "UNKNOWN"
+                gate += str(severity).upper() in fail_severities
     return total, gate
 
 
@@ -536,8 +563,26 @@ class Scanner:
                 configs.append(str(safe_path(self.root, ".semgrepignore")))
             configs.extend(semgrep_ignore_files(self.root))
         elif name == "trivy":
-            excludes = list(dict.fromkeys(self.excludes + split_items(input_value("trivy-extra-skip-dirs"))))
-            command = [self.executable(name), "fs", "--scanners", "vuln,misconfig", "--format", "json", "--output", str(report), "--exit-code", "0", "--timeout", "10m", "--quiet"]
+            base = split_items(input_value("trivy-skip-dirs")) or self.excludes
+            excludes = list(dict.fromkeys(base + split_items(input_value("trivy-extra-skip-dirs"))))
+            timeout = input_value("trivy-timeout") or "10m"
+            if not re.fullmatch(r"[1-9][0-9]*[smh]", timeout):
+                raise ValueError("Expected a positive Trivy duration in seconds, minutes or hours.")
+            scanners = "vuln,misconfig"
+            if flag(input_value("trivy-scan-secrets"), False):
+                scanners += ",secret"
+                settings["scan_secrets"] = True
+            # Keep raw secret matches and incomplete reports out of the artifact directory.
+            raw_report = self.reports.parent / "trivy.raw.json"
+            command = [self.executable(name), "fs", "--scanners", scanners, "--format", "json",
+                       "--output", str(raw_report), "--exit-code", "0", "--timeout", timeout, "--quiet"]
+            if flag(input_value("trivy-ignore-unfixed"), False):
+                command.append("--ignore-unfixed")
+                settings["ignore_unfixed"] = True
+            severities = trivy_severities("trivy-scan-severities")
+            if severities:
+                command += ["--severity", ",".join(severities)]
+                settings["severities"] = sorted(severities)
             for exclude in excludes:
                 command += ["--skip-dirs", exclude]
             command += ["."]
@@ -558,10 +603,24 @@ class Scanner:
                         break
             stdout_report = True
         scanner_scope = scope_hash(self.root, name, settings, configs)
-        code, stderr = run_command(command, self.root, self.environment, report if stdout_report else None)
-        payload = json.loads(report.read_text()) if report.is_file() else None
+        if name == "trivy":
+            try:
+                duration = int(timeout[:-1]) * {"s": 1, "m": 60, "h": 3600}[timeout[-1]]
+                code, stderr = run_command(command, self.root, self.environment, timeout=duration + 60)
+                payload = json.loads(raw_report.read_text()) if raw_report.is_file() else None
+            finally:
+                raw_report.unlink(missing_ok=True)
+        else:
+            code, stderr = run_command(command, self.root, self.environment, report if stdout_report else None)
+            payload = json.loads(report.read_text()) if report.is_file() else None
         if not valid_report(name, payload, code, stderr):
             return {"status": "failed", "reason": "Scanner failed or returned an incomplete report.", "scope_hash": scanner_scope, "exit_code": code, "report": report.name if report.exists() else None}
+        if name == "trivy":
+            for result in payload.get("Results", []):
+                for secret in result.get("Secrets", []):
+                    secret.pop("Code", None)
+                    secret.pop("Match", None)
+            save_json(report, payload)
         findings, gate_findings = counts(name, payload)
         return {"status": "completed", "report": report.name, "scope_hash": scanner_scope,
                 "findings": findings, "findings_in_fail_severities": gate_findings, "exit_code": code}
@@ -782,8 +841,10 @@ def gate_result(summary: dict, upload_state: dict, fail_on_findings: bool) -> bo
     states = summary.get("tools", {})
     if any(state.get("status") == "failed" for state in states.values()):
         return False
-    if fail_on_findings and any(state.get("findings_in_fail_severities", 0) > 0 for state in states.values()):
-        return False
+    for scanner, state in states.items():
+        key = "phpstan-fail-on-errors" if scanner == "phpstan" else f"{scanner}-fail-on-findings"
+        if flag(input_value(key), fail_on_findings) and state.get("findings_in_fail_severities", 0) > 0:
+            return False
     return True
 
 
