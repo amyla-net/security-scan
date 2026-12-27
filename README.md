@@ -84,7 +84,7 @@ Replace the action step above with this example to see **all inputs**. It assume
 ```yaml
 - name: Scan and report
   id: security
-  uses: amyla-net/security-scan@e4f312f80bb8e7c30434c403224632c202ba78a8
+  uses: amyla-net/security-scan@cef6af2b28e269a19b7bbd6805b39bcd5e98774a
   with:
     token: ${{ secrets.AMYLA_SCANNER_TOKEN }} # Empty: scan only
     ingest-url: https://services.amyla.net/api/scanner/ingests/github-actions
@@ -131,15 +131,24 @@ Replace the action step above with this example to see **all inputs**. It assume
 
     phpstan-config: phpstan.neon # Default: project config discovery
     trivy-scan-secrets: 'true' # Default false
-    trivy-ignore-unfixed: 'true' # Default false
-    trivy-scan-severities: LOW,MEDIUM,HIGH,CRITICAL # Default empty
+    trivy-ignore-unfixed: 'false' # Keep unfixed vulnerabilities in the report
+    trivy-scan-severities: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL # Default empty
     trivy-fail-severities: HIGH,CRITICAL
+    trivy-fail-only-fixable: 'true' # Default false
     trivy-timeout: 10m
     trivy-skip-dirs: '' # Empty keeps profile defaults
     trivy-extra-skip-dirs: | # Adds directory exclusion patterns; default: empty
       tests/generated
       public/build
 ```
+
+## Trivy reporting and CI decisions
+
+The full example keeps unfixed vulnerabilities in the report and optional upload. A package vulnerability can block the job only when its severity is HIGH or CRITICAL and Trivy reports a non-blank `FixedVersion`. For example, an unpatched CRITICAL finding remains visible. A later scan can block once Trivy lists a fixed version.
+
+- `trivy-ignore-unfixed` controls report filtering. The default `auto` leaves Trivy's local setting in effect, as before. Explicit `'false'` overrides `vulnerability.ignore-unfixed: true` in `trivy.yaml`. Use `'true'` to omit unfixed vulnerabilities entirely. Other ignore rules and scan filters still apply.
+- `trivy-fail-only-fixable` controls the vulnerability count used by the gate. It defaults to `'false'` for compatibility. Switching it on leaves the report, total count and scan scope intact. Secrets, misconfigurations and licenses still use the severity threshold alone.
+- The findings gate must be enabled via `trivy-fail-on-findings` or the inherited `fail-on-findings`. Other scanners have independent gates. Technical errors still fail the job.
 
 ## Configuration notes
 
