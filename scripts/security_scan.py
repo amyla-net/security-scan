@@ -503,11 +503,17 @@ def counts(scanner: str, payload: dict | list) -> tuple[int, int]:
         count = payload["metadata"]["vulnerabilities"]["total"]
         return count, count
     fail_severities = trivy_severities("trivy-fail-severities", "HIGH,CRITICAL")
+    only_fixable = flag(input_value("trivy-fail-only-fixable"), False)
     total = gate = 0
     for result in payload.get("Results", []):
         for key in ("Vulnerabilities", "Misconfigurations", "Secrets", "Licenses"):
             for finding in result.get(key) or []:
                 total += 1
+                # Count every finding for ingest. Only package vulnerabilities have a fixed version.
+                if key == "Vulnerabilities" and only_fixable:
+                    fixed_version = finding.get("FixedVersion")
+                    if not isinstance(fixed_version, str) or not fixed_version.strip():
+                        continue
                 severity = finding.get("Severity") or finding.get("severity") or "UNKNOWN"
                 gate += str(severity).upper() in fail_severities
     return total, gate
@@ -576,9 +582,15 @@ class Scanner:
             raw_report = self.reports.parent / "trivy.raw.json"
             command = [self.executable(name), "fs", "--scanners", scanners, "--format", "json",
                        "--output", str(raw_report), "--exit-code", "0", "--timeout", timeout, "--quiet"]
-            if flag(input_value("trivy-ignore-unfixed"), False):
+            ignore_unfixed = input_value("trivy-ignore-unfixed")
+            if flag(ignore_unfixed, False):
                 command.append("--ignore-unfixed")
                 settings["ignore_unfixed"] = True
+            elif ignore_unfixed == "false":
+                # Explicit false also overrides vulnerability.ignore-unfixed in trivy.yaml.
+                command.append("--ignore-unfixed=false")
+                if (self.root / "trivy.yaml").exists():
+                    settings["ignore_unfixed"] = False
             severities = trivy_severities("trivy-scan-severities")
             if severities:
                 command += ["--severity", ",".join(severities)]
