@@ -20,6 +20,9 @@ class DependabotTests(unittest.TestCase):
                 self.assertEqual(update["schedule"]["interval"], "weekly")
                 self.assertEqual(update["schedule"]["day"], "monday")
                 self.assertEqual(update["schedule"]["timezone"], "Europe/Berlin")
+                self.assertEqual(update["schedule"]["time"], "06:50")
+                self.assertEqual(update["cooldown"], {"default-days": 7})
+                self.assertEqual(update["open-pull-requests-limit"], 3)
                 self.assertEqual(len(update["allow"]), 1)
                 rule = update["allow"][0]
                 self.assertEqual(rule["dependency-name"], "*")
